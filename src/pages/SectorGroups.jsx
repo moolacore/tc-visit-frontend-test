@@ -3,6 +3,7 @@ import { Copy, ExternalLink, MessageCircle, RefreshCw, UsersRound } from 'lucide
 import api from '../api';
 import PageHeader from '../components/PageHeader';
 import { ErrorState, LoadingState } from '../components';
+import ListExportActions from '../components/ListExportActions';
 import { MOOLA_PLUS_NETWORK, useNetwork } from '../NetworkContext';
 
 const areaTypes = [
@@ -116,6 +117,7 @@ export default function SectorGroups() {
     {loading ? <LoadingState message={`Loading your assigned ${areaLabel.toLowerCase()} groups…`} /> : !error && areas.length ? <div className="sector-groups-list">
       {areas.map((area) => <section className="surface-card sector-group-card" key={area.id}>
         <header><span className="sector-group-icon"><UsersRound size={18} /></span><div><span>{area.path || area.districtName || area.parentName}</span><h2>{area.name}</h2></div><strong>{area.agents.length} agent{area.agents.length === 1 ? '' : 's'}</strong></header>
+        {area.agents.length > 0 && <div className="report-export-row"><ListExportActions filename={`${network.toLowerCase()}-${area.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-agents`} title={`${isMoolaPlus ? 'Moola Plus' : 'Irembo'} agents · ${area.path || area.name}`} subtitle={`${area.agents.length.toLocaleString()} agents in this territory`} columns={[{ label: 'Agent', value: (agent) => agent.name }, { label: 'Agent ID', value: (agent) => agent.agentId }, { label: 'Phone', value: (agent) => agent.phoneNumber }, { label: 'Territory', value: () => area.path || area.name }, { label: 'WhatsApp invitation', value: (agent) => area.inviteDelivery?.sentAgents?.some((item) => item.id === agent.id) ? 'Sent' : area.inviteDelivery?.notWhatsAppAgents?.some((item) => item.id === agent.id) ? 'Not registered' : 'Not sent' }]} rows={area.agents} compact /></div>}
         {area.providerAvailable && <div className="sector-auto-group">
           <label><input type="checkbox" checked={consents[area.id] === true} onChange={(event) => setConsents((current) => ({ ...current, [area.id]: event.target.checked }))} /><span>I confirm that each agent to be added agreed to join this WhatsApp group and share their number with the provider.</span></label>
           <button type="button" className="btn btn-primary" onClick={() => createOrUpdateGroup(area)} disabled={!consents[area.id] || processingArea === area.id || area.group?.status === 'creating' || area.group?.status === 'needs_review'}>
