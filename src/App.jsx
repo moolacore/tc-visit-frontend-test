@@ -30,6 +30,7 @@ import TcNotifications from './pages/TcNotifications';
 import ProfilePage from './pages/ProfilePage';
 import BulkImport from './pages/BulkImport';
 import SectorGroups from './pages/SectorGroups';
+const PhoneDistribution = React.lazy(() => import('./pages/PhoneDistribution'));
 import Issues from './pages/Issues';
 import NewIssue from './pages/NewIssue';
 import IssueDetail from './pages/IssueDetail';
@@ -43,7 +44,7 @@ const ProtectedRoute = ({ children, allowedRoles }) => {
   if (!isAuthenticated) return <Navigate to="/login" />;
   if (user?.mustChangePassword && location.pathname !== '/profile') return <Navigate to="/profile" replace />;
   if (allowedRoles && !allowedRoles.includes(user?.role)) {
-    return <Navigate to={user?.role === 'AGENT' ? '/profile' : '/dashboard'} replace />;
+    return <Navigate to={user?.role === 'AGENT' ? '/profile' : user?.role === 'PHONE_CHAMPION' ? '/phone-distribution' : '/dashboard'} replace />;
   }
   return children;
 };
@@ -70,6 +71,7 @@ const AppRoutes = () => {
 
       {/* Protected routes with Layout */}
       <Route element={<Layout />}>
+        <Route path="/phone-distribution" element={<ProtectedRoute allowedRoles={['ADMIN', 'TC', 'PHONE_CHAMPION']}><React.Suspense fallback={<div role="status">Loading phone distribution…</div>}><PhoneDistribution /></React.Suspense></ProtectedRoute>} />
         <Route path="/dashboard" element={<ProtectedRoute allowedRoles={['ADMIN', 'MANAGER', 'TC', 'CHAMPION']}><Dashboard /></ProtectedRoute>} />
 
         {/* Visits */}
