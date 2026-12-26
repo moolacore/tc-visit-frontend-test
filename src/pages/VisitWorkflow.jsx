@@ -62,6 +62,8 @@ const acquireBestLocation = (durationMs = 45000) => new Promise((resolve, reject
 });
 
 const STEPS = ['Select Agent', 'Check In', 'Photo', 'Report', 'Review'];
+const isAnswerEmpty = (answer) => Array.isArray(answer) ? answer.length === 0 : !String(answer ?? '').trim();
+const answerForDisplay = (answer) => Array.isArray(answer) ? answer.join(', ') : answer;
 const isAgentLocationQuestion = (text) => /\bagent\s+(district|sector|cell|village|venue)\s+location\b/i.test(String(text || ''));
 const withoutDuplicateVisitQuestions = (items) => items.filter((item) => !isAgentLocationQuestion(item.text));
 const mapMoolaVisitAgent = (agent, territories = []) => {
@@ -179,7 +181,7 @@ export default function VisitWorkflow() {
         if (isMoolaPlus) {
           try {
             const [{ data: territories }, { data: config }, { data: geofence }] = await Promise.all([
-              api.get('/api/v1/territories'),
+              api.get('/api/v1/territories', { params: { purpose: 'LOCATION' } }),
               api.get('/api/v1/config/checklist').catch(() => ({ data: { schema: [] } })),
               api.get('/api/v1/config/geofence').catch(() => ({ data: { radiusMeters: 100 } })),
             ]);
@@ -604,7 +606,7 @@ export default function VisitWorkflow() {
       setError('The receiving TC must accept this transfer from the dashboard before recording the new location.');
       return;
     }
-    const needsLocationCapture = Boolean(selectedAgent.registeredLatitude == null || selectedAgent.registeredLongitude == null || !selectedAgent.locationVerified || (!selectedAgent.firstVisitCompletedAt && !selectedAgent.firstVisitLocationCapturedAt) || (!isMoolaPlus && !selectedAgent.firstVisitLocationCapturedAt));
+    const needsLocationCapture = Boolean(selectedAgent.registeredLatitude == null || selectedAgent.registeredLongitude == null || !selectedAgent.locationVerified || (!selectedAgent.firstVisitCompletedAt && !selectedAgent.firstVisitLocationCapturedAt));
     const transferNeedsLocationCapture = Boolean(incomingTransfer?.acceptedAt && needsLocationCapture);
     const locationAssignment = {
       territoryId: firstVisitFields.territoryId || selectedAgent.territoryId,
@@ -744,7 +746,7 @@ export default function VisitWorkflow() {
         if (demoCheckIn) throw new Error('Demo check-ins need a live connection. Reconnect and retry.');
         if (!knownLocation || knownLocation.latitude == null || knownLocation.longitude == null) throw new Error('Capture the agent’s GPS location before starting this visit.');
         if (!selectedAgent.firstVisitCompletedAt && !String(selectedAgent.venue || '').trim()) throw new Error('Record the agent’s venue before starting the first visit.');
-        if (!selectedAgent.firstVisitLocationCapturedAt && !selectedAgent.pendingLocation) throw new Error('Complete the first-visit district, sector, cell, village and GPS capture before starting this visit.');
+        if (!selectedAgent.firstVisitCompletedAt && !selectedAgent.firstVisitLocationCapturedAt && !selectedAgent.pendingLocation) throw new Error('Complete the first-visit district, sector, cell, village and GPS capture before starting this visit.');
         if (!selectedAgent.locationVerified && !selectedAgent.pendingLocation) throw new Error('This agent’s GPS location is not verified yet. Connect and refresh the agent package before starting an offline visit.');
         const id = stableId;
         setClientVisitId(id);
@@ -950,7 +952,7 @@ export default function VisitWorkflow() {
 
   const handleSubmitReport = async () => {
     const missingConfiguredRequired = !isMoolaPlus && withoutDuplicateVisitQuestions(checklist)
-      .some((item) => item.section === 'IREMBO' && !String(checklistData[item.id] ?? '').trim());
+      .some((item) => item.section === 'IREMBO' && isAnswerEmpty(checklistData[item.id]));
     if (missingConfiguredRequired) {
       setError('Complete every required question configured by an administrator before submitting.');
       return;
@@ -959,7 +961,7 @@ export default function VisitWorkflow() {
     setReportLoading(true);
     try {
       const configuredAnswers = Object.fromEntries(withoutDuplicateVisitQuestions(checklist)
-        .filter((item) => String(checklistData[item.id] ?? '').trim() !== '')
+        .filter((item) => !isAnswerEmpty(checklistData[item.id]))
         .map((item) => [item.id, { question: item.text, answer: checklistData[item.id] }]));
       const reportPayload = {
         checklistData: configuredAnswers,
@@ -976,7 +978,7 @@ export default function VisitWorkflow() {
     } catch (err) {
       if (!err.response && !navigator.onLine) {
         const configuredAnswers = Object.fromEntries(withoutDuplicateVisitQuestions(checklist)
-          .filter((item) => String(checklistData[item.id] ?? '').trim() !== '')
+          .filter((item) => !isAnswerEmpty(checklistData[item.id]))
           .map((item) => [item.id, { question: item.text, answer: checklistData[item.id] }]));
         const reportPayload = savedReportPayload || {
           checklistData: configuredAnswers,
@@ -1075,9 +1077,9 @@ export default function VisitWorkflow() {
 
   const activeIncomingTransfer = selectedAgent?.transfers?.find((transfer) => transfer.status === 'PENDING');
   const waitingForTransferReview = Boolean(activeIncomingTransfer && !activeIncomingTransfer.acceptedAt);
-  const needsLocationCapture = Boolean(selectedAgent && (selectedAgent.registeredLatitude == null || selectedAgent.registeredLongitude == null || !selectedAgent.locationVerified || (!selectedAgent.firstVisitCompletedAt && !selectedAgent.firstVisitLocationCapturedAt) || (!isMoolaPlus && !selectedAgent.firstVisitLocationCapturedAt)));
+  const needsLocationCapture = Boolean(selectedAgent && (selectedAgent.registeredLatitude == null || selectedAgent.registeredLongitude == null || !selectedAgent.locationVerified || (!selectedAgent.firstVisitCompletedAt && !selectedAgent.firstVisitLocationCapturedAt)));
   const transferNeedsLocationCapture = Boolean(activeIncomingTransfer?.acceptedAt && needsLocationCapture);
-  const showLocationCapture = Boolean(selectedAgent && !isMoolaPlus && (!selectedAgent.firstVisitLocationCapturedAt || needsLocationCapture));
+  const showLocationCapture = Boolean(selectedAgent && !isMoolaPlus && (!selectedAgent.firstVisitCompletedAt || needsLocationCapture));
   const showMoolaLocationCapture = Boolean(isMoolaPlus && selectedAgent && (
     !selectedAgent.locationVerified || selectedAgent.registeredLatitude == null || selectedAgent.registeredLongitude == null
     || !firstVisitFields.sectorId || !firstVisitFields.cellId || !firstVisitFields.villageId || !firstVisitFields.venue.trim()
@@ -1325,7 +1327,6 @@ export default function VisitWorkflow() {
               </button></> : <button onClick={captureAgentLocation} disabled={locationCaptureLoading || !locationSector || !firstVisitFields.cellId || !firstVisitFields.villageId || !firstVisitFields.venue.trim()} className="btn btn-primary mt-4 w-full justify-center disabled:opacity-50" type="button">
                 <MapPin size={17} />{locationCaptureLoading ? (selectedAgent.isDemo ? 'Saving location details…' : 'Capturing precise location…') : transferNeedsLocationCapture ? 'Capture new transfer location' : relocationNeedsLocationCapture ? 'Capture relocated location' : 'Capture first-visit location'}
               </button>}
-              {!selectedAgent.firstVisitLocationCapturedAt && <p className="first-visit-area-hint mt-2" role="status">{selectedAgent.isDemo ? 'Location capture is optional for this demo. You can check in now or save the location details above.' : 'Capture activates after you choose a district, sector, cell, village, and venue. Check-in becomes available after the agent’s location is saved.'}</p>}
               {!selectedAgent.firstVisitLocationCapturedAt && !selectedAgent.transfers?.some((transfer) => transfer.status === 'PENDING') && !selectedAgent.transferRequest && <div className="mt-4 border-t border-[#e5e8ef] pt-3">
                 <button type="button" className="text-sm font-semibold text-[#202a4e] underline" onClick={openTransferPanel}>The agent moved to another district?</button>
                 {transferPanelOpen && <div className="mt-3 space-y-3 rounded-lg border border-amber-200 bg-white p-3">
@@ -1388,7 +1389,7 @@ export default function VisitWorkflow() {
 
             <button
               onClick={() => handleCheckIn()}
-              disabled={checkInLoading || waitingForTransferReview || Boolean(isMoolaPlus && selectedAgent.moolaPendingRelocation) || gpsStatus === 'success' || (isMoolaPlus ? !(firstVisitFields.territoryId || workTerritoryId) || !moolaLocationReady : !selectedAgent.isDemo && (selectedAgent.registeredLatitude == null || selectedAgent.registeredLongitude == null || (!selectedAgent.locationVerified && !selectedAgent.pendingLocation) || (!selectedAgent.firstVisitLocationCapturedAt && !selectedAgent.pendingLocation)))}
+              disabled={checkInLoading || waitingForTransferReview || Boolean(isMoolaPlus && selectedAgent.moolaPendingRelocation) || gpsStatus === 'success' || (isMoolaPlus ? !(firstVisitFields.territoryId || workTerritoryId) || !moolaLocationReady : !selectedAgent.isDemo && (selectedAgent.registeredLatitude == null || selectedAgent.registeredLongitude == null || (!selectedAgent.locationVerified && !selectedAgent.pendingLocation) || (!selectedAgent.firstVisitCompletedAt && !selectedAgent.firstVisitLocationCapturedAt && !selectedAgent.pendingLocation)))}
               className="btn btn-primary w-full justify-center py-4 text-base disabled:opacity-50"
             >
               <MapPin className="w-6 h-6 mr-2" />
@@ -1479,6 +1480,17 @@ export default function VisitWorkflow() {
                       <select className="input" value={checklistData[item.id] || ''} onChange={(event) => setChecklistData((current) => ({ ...current, [item.id]: event.target.value }))} required={!isMoolaPlus && section === 'IREMBO'}>
                         <option value="">Select an answer</option>{(item.options || []).map((option) => <option key={option} value={option}>{option}</option>)}
                       </select>
+                    ) : item.type === 'MULTI_SELECT' ? (
+                      <div className="visit-multi-select-options" role="group" aria-label={item.text} aria-required={!isMoolaPlus && section === 'IREMBO'}>
+                        {(item.options || []).map((option) => {
+                          const selected = Array.isArray(checklistData[item.id]) ? checklistData[item.id] : [];
+                          return <label className={`visit-multi-select-option${selected.includes(option) ? ' is-selected' : ''}`} key={option}><input type="checkbox" checked={selected.includes(option)} onChange={(event) => setChecklistData((current) => {
+                            const existing = Array.isArray(current[item.id]) ? current[item.id] : [];
+                            const next = event.target.checked ? [...existing, option] : existing.filter((value) => value !== option);
+                            return { ...current, [item.id]: next };
+                          })} /><span>{option}</span></label>;
+                        })}
+                      </div>
                     ) : (
                       <textarea className="input" rows={2} value={checklistData[item.id] || ''} onChange={(event) => setChecklistData((current) => ({ ...current, [item.id]: event.target.value }))} required={!isMoolaPlus && section === 'IREMBO'} />
                     )}
@@ -1491,7 +1503,7 @@ export default function VisitWorkflow() {
 
           <button
             onClick={handleSubmitReport}
-            disabled={reportLoading || (!isMoolaPlus && checklist.some((item) => item.section === 'IREMBO' && !String(checklistData[item.id] ?? '').trim()))}
+            disabled={reportLoading || (!isMoolaPlus && checklist.some((item) => item.section === 'IREMBO' && isAnswerEmpty(checklistData[item.id])))}
             className="w-full bg-[#202a4e] hover:bg-[#17213d] text-white py-3 rounded-md font-semibold flex items-center justify-center disabled:opacity-50"
           >
             {reportLoading ? 'Submitting...' : 'Submit Report'}
@@ -1517,7 +1529,7 @@ export default function VisitWorkflow() {
             </div>
             <div className="space-y-2 border-b pb-3">
               <span className="text-gray-600 block">Visit report</span>
-              {withoutDuplicateVisitQuestions(checklist).filter((item) => String(checklistData[item.id] ?? '').trim()).map((item) => <div className="flex justify-between gap-4" key={item.id}><span>{item.text}</span><span className="font-medium">{checklistData[item.id]}</span></div>)}
+              {withoutDuplicateVisitQuestions(checklist).filter((item) => !isAnswerEmpty(checklistData[item.id])).map((item) => <div className="flex justify-between gap-4" key={item.id}><span>{item.text}</span><span className="font-medium">{answerForDisplay(checklistData[item.id])}</span></div>)}
             </div>
             
             <div>
